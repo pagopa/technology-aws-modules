@@ -13,35 +13,50 @@ not a workload identity. Catalog files are under
 The catalog is independent of other products. The former catalog name
 `platform` is no longer available; consumers must update `product_name`.
 
-| Environment | Snapshot/copy retention | GOVERNANCE minimum | DR |
+| Environment | Snapshot/copy retention | GOVERNANCE minimum/maximum | DR |
 | --- | --- | --- | --- |
-| dev | 7 days | 1 day | None (`dr_region: null`) |
-| uat | 14 days | 7 days | None (`dr_region: null`) |
-| prod | 35 days | 30 days | Required (`eu-central-1` by default) |
+| dev | 14 days | 7/35 days | None (`dr_region: null`) |
+| uat | 14 days | 7/3650 days | None (`dr_region: null`) |
+| prod | 35 days | 30/3650 days | Required (`eu-central-1` by default) |
 
-The catalog also defines the maximum Vault Lock retention (3650 days),
-COMPLIANCE cooling-off period (3 days), additional rules (empty by default),
-continuous backup (disabled, retention of 7/14/35 days in dev/uat/prod), and
-restore testing (disabled, Saturday at 03:00 UTC, 480-minute start window,
-24-hour validation window).
-Default restore types are DynamoDB, EBS, RDS, S3 and EFS.
+The catalog also defines the COMPLIANCE cooling-off period (3 days) and
+additional rules (empty by default).
+
+| Backup policy | dev | uat | prod |
+| --- | --- | --- | --- |
+| Daily snapshot schedule (UTC) | 15:30 | 01:00 | 01:00 |
+| Snapshot start window | 60 minutes | 480 minutes | 480 minutes |
+| Continuous backup | Enabled | Disabled | Disabled |
+| Continuous retention | 7 days | 14 days | 35 days |
+| Restore testing | Enabled | Disabled | Disabled |
+| Restore types | DynamoDB, S3 | DynamoDB, EBS, RDS, S3, EFS | DynamoDB, EBS, RDS, S3, EFS |
+| Restore schedule (UTC) | Daily at 05:00 | Saturday at 03:00 | Saturday at 03:00 |
+| Restore start window | 60 minutes | 480 minutes | 480 minutes |
+| Restore validation window | 1 hour | 24 hours | 24 hours |
+
+Dev consumers must supply dedicated `continuous_backup_selection_tags` or
+explicitly set `enable_continuous_backup = false`. Restore testing retains
+the source module's snapshot-selector restrictions and creates real restore
+jobs when deployed. Review service prerequisites, resource scope and costs.
+UAT and production defaults are unchanged.
 Alerting and Coverage are enabled by default; Coverage discovers DynamoDB
 tables and S3 general purpose buckets with the configured snapshot-age policy.
 
 | Coverage policy | dev | uat | prod |
 | --- | --- | --- | --- |
 | Maximum snapshot age | 48 hours | 36 hours | 24 hours |
-| Freshness tolerance | 4 hours | 2 hours | 1 hour |
+| Freshness tolerance | 6 hours | 2 hours | 1 hour |
 | Initial grace | 72 hours | 48 hours | 24 hours |
-| Reminder interval | 48 hours | 24 hours | 24 hours |
-| Scan interval | 1 hour | 30 minutes | 15 minutes |
+| Reminder interval | 6 hours | 24 hours | 24 hours |
+| Scan interval | 10 minutes | 30 minutes | 15 minutes |
 
-Backups remain daily at 01:00 UTC in every environment, with a 480-minute
-start window. GOVERNANCE lock, backup-failure alerts and KMS-deletion alerts
-remain enabled. Non-production reduces retention, scan frequency and alert
-sensitivity; it retains less recovery history and can report coverage gaps later.
-Production policy is unchanged. Copy retention applies only when DR is enabled;
-PITR retention applies only when continuous backup is enabled.
+Dev snapshots run every day, including weekends, to remain compatible with
+the 48-hour snapshot-age threshold. The 72-hour initial grace allows the first
+scheduled backup to complete before Coverage reports missing recovery points.
+GOVERNANCE lock, backup-failure alerts and KMS-deletion alerts remain enabled.
+Copy retention applies only when DR is enabled; the catalog requires a numeric
+value even when DR is disabled. PITR retention applies only when continuous
+backup is enabled.
 
 ## Defaults and overrides
 
@@ -130,17 +145,20 @@ object; it is not a partial merge:
 ```hcl
 coverage_policy = {
   max_backup_age_seconds      = 172800
-  freshness_tolerance_seconds = 14400
+  freshness_tolerance_seconds = 21600
   initial_grace_seconds       = 259200
-  reminder_interval_seconds   = 172800
-  schedule                    = "rate(1 hour)"
+  reminder_interval_seconds   = 21600
+  schedule                    = "rate(10 minutes)"
 }
 ```
 
 ### Optional continuous backup and restore testing
 
-Both features are disabled in every standard tier. For supported S3 continuous
-backup, add dedicated selectors and an explicit retention:
+Both features are enabled in dev and disabled in UAT and prod.
+To opt out in dev, set `enable_continuous_backup = false` and/or
+`enable_restore_testing = false`.
+For supported S3 continuous backup, add dedicated selectors and an explicit
+retention. In dev, omit the retention below to use the catalog's 7 days:
 
 ```hcl
 enable_continuous_backup         = true
@@ -161,7 +179,7 @@ restore_testing_start_window   = 120
 restore_testing_max_duration   = 6
 ```
 
-The catalog's Saturday schedule still applies. Snapshot selectors must satisfy
+The catalog's restore schedule still applies. Snapshot selectors must satisfy
 the original module's restore-testing restrictions. Review the resources and
 costs of real restores before activation.
 
@@ -235,6 +253,7 @@ module "backup" {
   aws_region         = "eu-south-1"
   solution_prefix    = "orders-dev-eu-south-1"
   selection_tags                  = { backup-workload = "orders-dev" }
+  continuous_backup_selection_tags = { backup-pitr = "orders-dev-s3" }
   coverage_expected_resource_tags = { expected-workload = "orders-dev" }
   additional_kms_key_ids           = var.workload_kms_key_ids
   email_endpoints                  = var.backup_email_endpoints
@@ -244,7 +263,10 @@ module "backup" {
 
 The workload must carry the appropriate snapshot and Coverage tags. The
 wrapper does not tag workloads, and the two selectors are intentionally
-independent. SNS email recipients must confirm their subscriptions.
+independent. Tag only supported S3 resources with the dedicated continuous
+selector. Dev enables continuous backup and restore testing by default; UAT
+requires explicit overrides to enable them.
+SNS email recipients must confirm their subscriptions.
 
 ### Production with DR
 
@@ -311,6 +333,8 @@ lookup and probe dependencies. Its policy inputs are omitted deliberately so
 the selected environment supplies defaults. The consumer must supply non-empty
 Coverage tags when Coverage is enabled, even if its former optional coverage
 object is absent.
+Dev also requires dedicated continuous-backup selectors unless the consumer
+explicitly disables continuous backup.
 
 ```hcl
 module "token_backup_defaults" {
@@ -330,6 +354,7 @@ module "token_backup_defaults" {
   aws_region         = var.aws_region
 
   selection_tags                  = local.token_backup_selection_tags
+  continuous_backup_selection_tags = var.token_backup.continuous_backup_selection_tags
   coverage_expected_resource_tags = local.token_backup_expected_tags
   additional_kms_key_ids           = [aws_kms_key.dynamo_db.key_id]
 

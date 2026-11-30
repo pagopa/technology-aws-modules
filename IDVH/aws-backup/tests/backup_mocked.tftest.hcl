@@ -20,44 +20,73 @@ mock_provider "aws" {
 }
 
 variables {
-  product_name                    = "aws-backup"
-  env                             = "dev"
-  aws_region                      = "eu-south-1"
-  solution_prefix                 = "test-idvh-backup"
-  selection_tags                  = { backup-workload = "test-workload" }
-  coverage_expected_resource_tags = { backup-workload = "test-workload" }
-  email_endpoints                 = ["backup@example.com"]
+  product_name                     = "aws-backup"
+  env                              = "dev"
+  aws_region                       = "eu-south-1"
+  solution_prefix                  = "test-idvh-backup"
+  selection_tags                   = { backup-workload = "test-workload" }
+  continuous_backup_selection_tags = { backup-pitr = "test-s3" }
+  coverage_expected_resource_tags  = { backup-workload = "test-workload" }
+  email_endpoints                  = ["backup@example.com"]
 }
 
 run "development_baseline" {
   state_key = "dev"
   command   = apply
   assert {
-    condition     = output.vault_name == "test-idvh-backup" && output.dr_vault_arn == null && output.idvh_tier_config.retention_days == 7
-    error_message = "Dev must create a primary vault with the 7-day catalog policy and no DR vault."
+    condition     = output.vault_name == "test-idvh-backup" && output.dr_vault_arn == null && output.idvh_tier_config.retention_days == 14
+    error_message = "Dev must create a primary vault with the 14-day catalog policy and no DR vault."
   }
   assert {
     condition = (
-      output.effective_config.copy_retention_days == 7 &&
+      output.effective_config.copy_retention_days == 14 &&
       output.effective_config.continuous_retention_days == 7 &&
-      output.effective_config.vault_lock_min_retention_days == 1 &&
+      output.effective_config.vault_lock_min_retention_days == 7 &&
+      output.effective_config.vault_lock_max_retention_days == 35 &&
+      output.effective_config.backup_schedule == "cron(30 15 * * ? *)" &&
+      output.effective_config.backup_window_minutes == 60 &&
+      length(output.effective_config.default_plan_additional_rules) == 0 &&
       output.effective_config.coverage_policy == {
         max_backup_age_seconds      = 172800
-        freshness_tolerance_seconds = 14400
+        freshness_tolerance_seconds = 21600
         initial_grace_seconds       = 259200
-        reminder_interval_seconds   = 172800
-        schedule                    = "rate(1 hour)"
+        reminder_interval_seconds   = 21600
+        schedule                    = "rate(10 minutes)"
       }
     )
-    error_message = "Dev must apply shorter retention and less sensitive, hourly Coverage checks."
+    error_message = "Dev must apply daily snapshots, compatible Vault Lock bounds and ten-minute Coverage checks with first-backup grace."
   }
   assert {
     condition     = output.coverage_lambda_function_arn != null && output.sns_topic_arn != null && length(module.alerting[0].coverage_health_alarm_arns) == 5
     error_message = "The wrapper must compose one scanner, its health alarms and the alert topic."
   }
   assert {
-    condition     = module.backup.continuous_plan_id == null && module.backup.restore_testing_plan_arn == null
-    error_message = "The standard tier must not implicitly enable PITR or restore testing."
+    condition = (
+      output.effective_config.enable_continuous_backup &&
+      output.effective_config.enable_restore_testing &&
+      module.backup.continuous_plan_id != null &&
+      module.backup.restore_testing_plan_arn != null &&
+      toset(output.effective_config.restore_testing_resource_types) == toset(["DynamoDB", "S3"]) &&
+      output.effective_config.restore_testing_schedule == "cron(0 5 * * ? *)" &&
+      output.effective_config.restore_testing_start_window == 60 &&
+      output.effective_config.restore_testing_max_duration == 1
+    )
+    error_message = "Dev must enable dedicated PITR and daily DynamoDB/S3 restore testing with one-hour windows."
+  }
+}
+
+run "development_feature_opt_out" {
+  state_key = "dev-opt-out"
+  command   = apply
+  variables {
+    enable_continuous_backup         = false
+    continuous_backup_selection_tags = null
+    enable_restore_testing           = false
+    restore_testing_resource_types   = []
+  }
+  assert {
+    condition     = output.continuous_plan_id == null && output.restore_testing_plan_arn == null && output.backup_plan_arn != null
+    error_message = "Explicit false must disable the real dev feature defaults without requiring PITR selectors or disabling snapshots."
   }
 }
 
@@ -130,6 +159,7 @@ run "distinct_selection_and_inventory_tags" {
   command   = apply
   variables {
     selection_tags                  = { backup-workload = "test-workload", backup-group = "shared" }
+    enable_restore_testing          = false
     coverage_expected_resource_tags = { expected-workload = "test-workload" }
     tags                            = { Environment = "caller-env", Product = "caller-product", owner = "team" }
   }
