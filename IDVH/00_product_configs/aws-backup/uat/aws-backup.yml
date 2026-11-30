@@ -3,19 +3,19 @@ standard:
   retention_days: 14
   copy_retention_days: 14
   backup_schedule: "cron(0 1 * * ? *)"
-  backup_window_minutes: 480
+  backup_window_minutes: 60
   vault_lock_mode: GOVERNANCE
   vault_lock_min_retention_days: 7
-  vault_lock_max_retention_days: 3650
+  vault_lock_max_retention_days: 35
   vault_lock_changeable_for_days: 3
   default_plan_additional_rules: []
-  enable_continuous_backup: false
+  enable_continuous_backup: true
   continuous_retention_days: 14
-  enable_restore_testing: false
-  restore_testing_resource_types: [DynamoDB, EBS, RDS, S3, EFS]
-  restore_testing_schedule: "cron(0 3 ? * SAT *)"
-  restore_testing_start_window: 480
-  restore_testing_max_duration: 24
+  enable_restore_testing: true
+  restore_testing_resource_types: [DynamoDB, S3]
+  restore_testing_schedule: "cron(0 5 ? * SUN *)"
+  restore_testing_start_window: 60
+  restore_testing_max_duration: 6
   enable_alerting: true
   enable_backup_failure_alerts: true
   enable_kms_deletion_alert: true

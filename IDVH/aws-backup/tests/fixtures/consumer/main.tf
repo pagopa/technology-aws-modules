@@ -28,11 +28,12 @@ module "backup" {
     aws.dr = aws.dr
   }
 
-  product_name                    = "aws-backup"
-  env                             = "prod"
-  aws_region                      = "eu-south-1"
-  solution_prefix                 = "test-idvh-consumer"
-  selection_tags                  = { backup-workload = "test-consumer" }
-  coverage_expected_resource_tags = { backup-workload = "test-consumer" }
-  email_endpoints                 = ["backup@example.com"]
+  product_name                     = "aws-backup"
+  env                              = "prod"
+  aws_region                       = "eu-south-1"
+  solution_prefix                  = "test-idvh-consumer"
+  selection_tags                   = { backup-workload = "test-consumer" }
+  continuous_backup_selection_tags = { backup-pitr = "test-consumer-s3" }
+  coverage_expected_resource_tags  = { backup-workload = "test-consumer" }
+  email_endpoints                  = ["backup@example.com"]
 }
