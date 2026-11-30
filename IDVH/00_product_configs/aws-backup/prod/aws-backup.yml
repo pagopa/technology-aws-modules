@@ -9,12 +9,12 @@ standard:
   vault_lock_max_retention_days: 3650
   vault_lock_changeable_for_days: 3
   default_plan_additional_rules: []
-  enable_continuous_backup: false
+  enable_continuous_backup: true
   continuous_retention_days: 35
-  enable_restore_testing: false
-  restore_testing_resource_types: [DynamoDB, EBS, RDS, S3, EFS]
-  restore_testing_schedule: "cron(0 3 ? * SAT *)"
-  restore_testing_start_window: 480
+  enable_restore_testing: true
+  restore_testing_resource_types: [DynamoDB, S3]
+  restore_testing_schedule: "cron(0 5 * * ? *)"
+  restore_testing_start_window: 120
   restore_testing_max_duration: 24
   enable_alerting: true
   enable_backup_failure_alerts: true
@@ -23,7 +23,7 @@ standard:
   coverage_resource_types: [DynamoDB, S3]
   coverage_policy:
     max_backup_age_seconds: 86400
-    freshness_tolerance_seconds: 3600
-    initial_grace_seconds: 86400
-    reminder_interval_seconds: 86400
-    schedule: "rate(15 minutes)"
+    freshness_tolerance_seconds: 10800
+    initial_grace_seconds: 172800
+    reminder_interval_seconds: 21600
+    schedule: "rate(10 minutes)"

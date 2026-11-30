@@ -101,8 +101,10 @@ run "uat_baseline" {
   assert {
     condition = (
       output.effective_config.copy_retention_days == 14 &&
+      output.effective_config.backup_window_minutes == 60 &&
       output.effective_config.continuous_retention_days == 14 &&
       output.effective_config.vault_lock_min_retention_days == 7 &&
+      output.effective_config.vault_lock_max_retention_days == 35 &&
       output.effective_config.coverage_policy == {
         max_backup_age_seconds      = 129600
         freshness_tolerance_seconds = 7200
@@ -111,7 +113,18 @@ run "uat_baseline" {
         schedule                    = "rate(30 minutes)"
       }
     )
-    error_message = "UAT must apply 14-day retention and less sensitive, half-hourly Coverage checks."
+    error_message = "UAT must apply a one-hour snapshot start window, 14-day retention, Vault Lock bounds of 7-35 days and half-hourly Coverage checks."
+  }
+  assert {
+    condition = (
+      output.continuous_plan_id != null &&
+      output.restore_testing_plan_arn != null &&
+      toset(output.effective_config.restore_testing_resource_types) == toset(["DynamoDB", "S3"]) &&
+      output.effective_config.restore_testing_schedule == "cron(0 5 ? * SUN *)" &&
+      output.effective_config.restore_testing_start_window == 60 &&
+      output.effective_config.restore_testing_max_duration == 6
+    )
+    error_message = "UAT must enable PITR and run weekly DynamoDB/S3 restore testing with a one-hour start window and six-hour validation window."
   }
 }
 
@@ -122,18 +135,38 @@ run "production_baseline" {
     env = "prod"
   }
   assert {
-    condition     = output.dr_vault_arn != null && output.idvh_tier_config.retention_days == 35 && output.effective_config.copy_retention_days == 35 && output.effective_config.continuous_retention_days == 35 && output.effective_config.vault_lock_min_retention_days == 30
-    error_message = "Prod must create DR and use the production retention and lock policy."
+    condition = (
+      output.dr_vault_arn != null &&
+      output.effective_config.dr_region == "eu-central-1" &&
+      output.effective_config.retention_days == 35 &&
+      output.effective_config.copy_retention_days == 35 &&
+      output.effective_config.backup_window_minutes == 480 &&
+      output.effective_config.continuous_retention_days == 35 &&
+      output.effective_config.vault_lock_min_retention_days == 30 &&
+      output.effective_config.vault_lock_max_retention_days == 3650
+    )
+    error_message = "Prod must create DR and use the eight-hour snapshot start window and production retention and lock policy."
+  }
+  assert {
+    condition = (
+      output.continuous_plan_id != null &&
+      output.restore_testing_plan_arn != null &&
+      toset(output.effective_config.restore_testing_resource_types) == toset(["DynamoDB", "S3"]) &&
+      output.effective_config.restore_testing_schedule == "cron(0 5 * * ? *)" &&
+      output.effective_config.restore_testing_start_window == 120 &&
+      output.effective_config.restore_testing_max_duration == 24
+    )
+    error_message = "Prod must enable PITR and run daily DynamoDB/S3 restore testing with a two-hour start window and 24-hour validation window."
   }
   assert {
     condition = output.effective_config.coverage_policy == {
       max_backup_age_seconds      = 86400
-      freshness_tolerance_seconds = 3600
-      initial_grace_seconds       = 86400
-      reminder_interval_seconds   = 86400
-      schedule                    = "rate(15 minutes)"
+      freshness_tolerance_seconds = 10800
+      initial_grace_seconds       = 172800
+      reminder_interval_seconds   = 21600
+      schedule                    = "rate(10 minutes)"
     }
-    error_message = "Relaxing non-production must not weaken the production Coverage policy."
+    error_message = "Prod must scan Coverage every ten minutes with a 27-hour stale threshold, 48-hour initial grace and six-hour reminders."
   }
 }
 
